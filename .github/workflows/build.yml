@@ -34,9 +34,19 @@ jobs:
           sudo ln -sf /usr/bin/llvm-strip-17 /usr/bin/llvm-strip
           sudo ln -sf /usr/bin/llvm-readelf-17 /usr/bin/llvm-readelf
 
-      - name: Integrate KernelSU-Next (legacy for 4.19)
+      - name: Integrate SukiSU-Ultra (with SUSFS)
         run: |
-          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s v3.4.0-legacy
+          git clone https://github.com/SukiSU-Ultra/SukiSU-Ultra KernelSU
+          cd KernelSU
+          if git rev-parse "v4.2.0" >/dev/null 2>&1; then
+            git checkout v4.2.0
+          else
+            git checkout "$(git describe --abbrev=0 --tags)"
+          fi
+          cd ..
+          ln -sf ../KernelSU/kernel drivers/kernelsu
+          grep -q "kernelsu" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           ls -la drivers/kernelsu
           tail -n 5 drivers/Makefile
 
@@ -80,19 +90,19 @@ jobs:
           PYEOF
           grep -n "ksu_handle" kernel/reboot.c fs/exec.c fs/open.c fs/stat.c fs/read_write.c drivers/input/input.c
 
-      - name: Enable KernelSU in defconfig
+      - name: Enable KernelSU + SUSFS in defconfig
         run: |
           DEFCONFIG=arch/arm64/configs/vendor/gauguin_user_defconfig
-          printf '\n# KernelSU-Next\nCONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\n# CONFIG_KSU_SYSCALL_TABLE_HOOK is not set\n' >> "$DEFCONFIG"
-          tail -n 8 "$DEFCONFIG"
+          printf '\n# KernelSU-Next / SukiSU + SUSFS\nCONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\nCONFIG_KSU_SUSFS=y\nCONFIG_KSU_SUSFS_SUS_PATH=y\nCONFIG_KSU_SUSFS_SUS_MOUNT=y\nCONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y\nCONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y\nCONFIG_KSU_SUSFS_SUS_KSTAT=y\nCONFIG_KSU_SUSFS_TRY_UMOUNT=y\nCONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y\nCONFIG_KSU_SUSFS_SPOOF_UNAME=y\nCONFIG_KSU_SUSFS_ENABLE_LOG=y\nCONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y\nCONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y\nCONFIG_KSU_SUSFS_OPEN_REDIRECT=y\n' >> "$DEFCONFIG"
+          tail -n 20 "$DEFCONFIG"
 
       - name: Build kernel
         run: bash build.sh all
 
-      - name: Verify KSU in build output
+      - name: Verify KSU + SUSFS in build output
         run: |
-          grep -E "CONFIG_KSU" ../out/.config || true
-          grep -iE "ksu_" ../out/System.map | head -20 || true
+          grep -E "CONFIG_KSU|CONFIG_KSU_SUSFS" ../out/.config || true
+          grep -iE "ksu_|susfs_" ../out/System.map | head -30 || true
 
       - name: Collect flashable zip
         run: |
