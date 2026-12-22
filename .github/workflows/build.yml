@@ -40,19 +40,38 @@ jobs:
           ls -la drivers/kernelsu
           tail -n 5 drivers/Makefile
 
+      - name: Patch kernel/reboot.c for KernelSU supercall
+        run: |
+          python3 - <<'EOF'
+          import re
+          p = 'kernel/reboot.c'
+          s = open(p).read()
+          if 'ksu_handle_sys_reboot' not in s:
+              m = re.search(r'(SYSCALL_DEFINE4\(reboot,\s*int,\s*magic1,\s*int,\s*magic2,\s*unsigned int,\s*cmd,\s*\n?\s*void __user \*,\s*arg\)\s*\n\{\s*\n)', s)
+              assert m, 'reboot syscall not found'
+              decl = '\n#ifdef CONFIG_KSU\nextern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);\n#endif\n\n'
+              call = '#ifdef CONFIG_KSU\n\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n#endif\n'
+              s = s[:m.start()] + decl + s[m.start():m.end()] + call + s[m.end():]
+              open(p, 'w').write(s)
+              print('reboot.c patched')
+          else:
+              print('reboot.c already patched')
+          EOF
+          grep -n "ksu_handle_sys_reboot" kernel/reboot.c
+
       - name: Enable KernelSU in defconfig
         run: |
           DEFCONFIG=arch/arm64/configs/vendor/gauguin_user_defconfig
-          printf '\n# KernelSU-Next\nCONFIG_KSU=y\nCONFIG_KPROBES=y\nCONFIG_KRETPROBES=y\nCONFIG_KPROBE_EVENTS=y\nCONFIG_KSU_KPROBES_HOOK=y\n# CONFIG_KSU_SYSCALL_TABLE_HOOK is not set\n# CONFIG_KSU_MANUAL_HOOK is not set\n' >> "$DEFCONFIG"
-          tail -n 12 "$DEFCONFIG"
+          printf '\n# KernelSU-Next\nCONFIG_KSU=y\n# CONFIG_KSU_MANUAL_HOOK is not set\nCONFIG_KSU_SYSCALL_TABLE_HOOK=y\n' >> "$DEFCONFIG"
+          tail -n 8 "$DEFCONFIG"
 
       - name: Build kernel
         run: bash build.sh all
 
       - name: Verify KSU in build output
         run: |
-          grep -E "CONFIG_KSU|CONFIG_KPROBES|CONFIG_KRETPROBES|CONFIG_HAVE_SYSCALL_TRACEPOINTS" ../out/.config || true
-          grep -iE "ksu_|kernelsu" ../out/System.map | head -20 || true
+          grep -E "CONFIG_KSU" ../out/.config || true
+          grep -iE "ksu_" ../out/System.map | head -20 || true
 
       - name: Collect flashable zip
         run: |
