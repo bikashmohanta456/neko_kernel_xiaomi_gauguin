@@ -71,8 +71,14 @@ jobs:
           add_hook('fs/stat.c', 'int vfs_statx(int dfd, const char __user *filename, int flags,', 'ksu_handle_stat',
                    'extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);',
                    'ksu_handle_stat(&dfd, &filename, &flags);')
+          add_hook('fs/read_write.c', 'ssize_t vfs_read(struct file *file, char __user *buf, size_t count, loff_t *pos)', 'ksu_handle_vfs_read',
+                   'extern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);',
+                   'ksu_handle_vfs_read(&file, &buf, &count, &pos);')
+          add_hook('drivers/input/input.c', 'static void input_handle_event(struct input_dev *dev,', 'ksu_handle_input_handle_event',
+                   'extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);',
+                   'ksu_handle_input_handle_event(&type, &code, &value);')
           PYEOF
-          grep -n "ksu_handle" kernel/reboot.c fs/exec.c fs/open.c fs/stat.c
+          grep -n "ksu_handle" kernel/reboot.c fs/exec.c fs/open.c fs/stat.c fs/read_write.c drivers/input/input.c
 
       - name: Enable KernelSU in defconfig
         run: |
