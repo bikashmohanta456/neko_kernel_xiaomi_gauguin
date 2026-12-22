@@ -1,0 +1,53 @@
+name: Build gauguin kernel
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates curl cpio flex \
+            gcc-aarch64-linux-gnu gcc-arm-none-eabi \
+            clang-17 lld-17 llvm-17 \
+            libelf-dev libssl-dev liblz4-tool libxml2 libxml2-utils \
+            pngcrush python3 python-is-python3 rsync unzip zip zlib1g-dev
+
+      - name: Setup clang symlinks
+        run: |
+          sudo ln -sf /usr/bin/clang-17 /usr/bin/clang
+          sudo ln -sf /usr/bin/ld.lld-17 /usr/bin/ld.lld
+          sudo ln -sf /usr/bin/llvm-ar-17 /usr/bin/llvm-ar
+          sudo ln -sf /usr/bin/llvm-nm-17 /usr/bin/llvm-nm
+          sudo ln -sf /usr/bin/llvm-objcopy-17 /usr/bin/llvm-objcopy
+          sudo ln -sf /usr/bin/llvm-objdump-17 /usr/bin/llvm-objdump
+          sudo ln -sf /usr/bin/llvm-strip-17 /usr/bin/llvm-strip
+          sudo ln -sf /usr/bin/llvm-readelf-17 /usr/bin/llvm-readelf
+          clang --version
+          aarch64-linux-gnu-gcc --version
+          arm-none-eabi-gcc --version
+
+      - name: Build kernel
+        run: bash build.sh all
+
+      - name: Collect flashable zip
+        run: |
+          mkdir -p artifacts
+          cp ../out/AnyKernel3-main/*.zip artifacts/
+          ls -la artifacts
+
+      - name: Upload flashable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-anykernel3
+          path: artifacts/*.zip
