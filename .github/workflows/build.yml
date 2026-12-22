@@ -40,29 +40,44 @@ jobs:
           ls -la drivers/kernelsu
           tail -n 5 drivers/Makefile
 
-      - name: Patch kernel/reboot.c for KernelSU supercall
+      - name: Add KernelSU manual hooks to kernel source
         run: |
-          python3 - <<'EOF'
-          import re
-          p = 'kernel/reboot.c'
-          s = open(p).read()
-          if 'ksu_handle_sys_reboot' not in s:
-              m = re.search(r'(SYSCALL_DEFINE4\(reboot,\s*int,\s*magic1,\s*int,\s*magic2,\s*unsigned int,\s*cmd,\s*\n?\s*void __user \*,\s*arg\)\s*\n\{\s*\n)', s)
-              assert m, 'reboot syscall not found'
-              decl = '\n#ifdef CONFIG_KSU\nextern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);\n#endif\n\n'
-              call = '#ifdef CONFIG_KSU\n\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n#endif\n'
-              s = s[:m.start()] + decl + s[m.start():m.end()] + call + s[m.end():]
-              open(p, 'w').write(s)
-              print('reboot.c patched')
-          else:
-              print('reboot.c already patched')
-          EOF
-          grep -n "ksu_handle_sys_reboot" kernel/reboot.c
+          python3 - <<'PYEOF'
+          def add_hook(path, marker, symbol, decl, call):
+              s = open(path).read()
+              if symbol in s:
+                  print(path, 'already patched')
+                  return
+              i = s.find(marker)
+              assert i != -1, path + ': marker not found'
+              line_start = s.rfind('\n', 0, i) + 1
+              s = s[:line_start] + '\n#ifdef CONFIG_KSU\n' + decl + '\n#endif\n' + s[line_start:]
+              i = s.find(marker)
+              j = s.find('{', i)
+              assert j != -1, path + ': brace not found'
+              s = s[:j+1] + '\n#ifdef CONFIG_KSU\n\t' + call + '\n#endif\n' + s[j+1:]
+              open(path, 'w').write(s)
+              print(path, 'patched')
+
+          add_hook('kernel/reboot.c', 'SYSCALL_DEFINE4(reboot, int, magic1', 'ksu_handle_sys_reboot',
+                   'extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);',
+                   'ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);')
+          add_hook('fs/exec.c', 'static int do_execveat_common(int fd, struct filename *filename,', 'ksu_handle_execveat',
+                   'extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);',
+                   'ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);')
+          add_hook('fs/open.c', 'long do_faccessat(int dfd, const char __user *filename, int mode)', 'ksu_handle_faccessat',
+                   'extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);',
+                   'ksu_handle_faccessat(&dfd, &filename, &mode, NULL);')
+          add_hook('fs/stat.c', 'int vfs_statx(int dfd, const char __user *filename, int flags,', 'ksu_handle_stat',
+                   'extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);',
+                   'ksu_handle_stat(&dfd, &filename, &flags);')
+          PYEOF
+          grep -n "ksu_handle" kernel/reboot.c fs/exec.c fs/open.c fs/stat.c
 
       - name: Enable KernelSU in defconfig
         run: |
           DEFCONFIG=arch/arm64/configs/vendor/gauguin_user_defconfig
-          printf '\n# KernelSU-Next\nCONFIG_KSU=y\n# CONFIG_KSU_MANUAL_HOOK is not set\nCONFIG_KSU_SYSCALL_TABLE_HOOK=y\n' >> "$DEFCONFIG"
+          printf '\n# KernelSU-Next\nCONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\n# CONFIG_KSU_SYSCALL_TABLE_HOOK is not set\n' >> "$DEFCONFIG"
           tail -n 8 "$DEFCONFIG"
 
       - name: Build kernel
